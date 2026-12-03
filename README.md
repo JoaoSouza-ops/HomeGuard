@@ -7,7 +7,7 @@ O **HomeGuard** é um sistema *open source* que funciona como um **"vigia inteli
 
 ---
 
-## 💡 1. O Problema que Resolvemos (Em Linguagem Simples)
+## 💡 1. O Problema que Resolvemos
 
 Aparelhos inteligentes de baixo custo costumam vir de fábrica com falhas graves de segurança: senhas padrão (`admin:admin123`), falta de criptografia e portas antigas abertas (como a porta `23` do protocolo **Telnet**). Um morador comum não sabe usar ferramentas técnicas de rede para descobrir se um aparelho da sua casa está vulnerável ou sofrendo um ataque.
 
@@ -24,48 +24,53 @@ O **HomeGuard** resolve esses dois problemas de ponta a ponta:
 
 O diagrama abaixo mostra o caminho completo que a informação percorre dentro do projeto, desde o microcontrolador até a tela do usuário:
 
-```text
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ 1. DISPOSITIVOS IoT (Físicos no ESP32 ou Simulados via Container)            │
-│    • ESP32 "A" (Normal): Envia temperatura a cada 5s via MQTT (porta 1883)   │
-│    • ESP32 "B" (Vulnerável): Abre porta Telnet (23) vazando admin:admin123   │
-└──────────────────────────────────────┬───────────────────────────────────────┘
-                                       │ Pacotes TCP / UDP trafegando na rede
-                                       ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ 2. CAPTURA E EXTRAÇÃO DE PISTAS (backend/app/capture + domain/analyzers)     │
-│    • TShark / PyShark captura os pacotes da rede ou de arquivos .pcap        │
-│    • AnalyzerFactory escolhe TcpAnalyzer ou UdpAnalyzer (Padrão Strategy)    │
-│    • Extrai 5 features normalizadas (de 0.0 a 1.0) em janelas de 30 segundos │
-└──────────────────────────────────────┬───────────────────────────────────────┘
-                                       │ Vetor de 5 features do aparelho
-                                       ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ 3. MOTOR DE INTELIGÊNCIA COMPUTACIONAL — PSO (backend/app/domain/pso)        │
-│    • Multiplica as 5 features pelos 5 pesos ótimos aprendidos pelo enxame    │
-│    • Calcula o Score de Risco (0.0 a 1.0) e classifica:                      │
-│      🟢 Normal (< 0.30)   |   🟡 Atenção (0.30 a 0.69)   |   🔴 Risco (≥ 0.70)│
-└──────────────────────────────────────┬───────────────────────────────────────┘
-                                       │ Salva no SQLite e dispara evento
-                                       ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ 4. API REST, BANCO DE DADOS E WEBSOCKET (backend/app/api + infra)            │
-│    • Salva dispositivos e alertas no banco SQLite via SQLAlchemy             │
-│    • Envia alerta instantâneo via WebSocket (/ws/alerts) sem precisar F5     │
-└──────────────────┬───────────────────────────────────────▲───────────────────┘
-                   │ Atualiza tela em < 50ms               │ Usuário clica em "Mitigar"
-                   ▼                                       │ (POST /devices/{id}/mitigate)
-┌──────────────────────────────────────────────────────────┴───────────────────┐
-│ 5. DASHBOARD WEB INTERATIVO (frontend/ — React + Vite)                       │
-│    • Aba "Casa Virtual": Planta baixa da casa + Cartões + Simulador do PSO   │
-│    • Aba "Análise de risco": Gráficos estatísticos da rede                   │
-│    • Aba "Mitigações": Histórico auditável de bloqueios realizados           │
-└──────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph IoT["1. Dispositivos IoT / Simulador"]
+        ESP1["ESP32 Normal\nMQTT :1883 (Temperatura)"]
+        ESP2["ESP32 Vulnerável\nTelnet :23 (CWE-319)"]
+        SIM["Simulador Python\ninfra/simulator/sim_esp.py"]
+    end
+
+    subgraph Capture["2. Captura & Analisadores"]
+        PYSHARK["PyShark / TShark\nLive NIC ou .pcap"]
+        FACTORY["Factory + Strategy\nTCPAnalyzer / UDPAnalyzer"]
+        FEAT["Extração de 5 Features\nJanelas de 30s (0.0 a 1.0)"]
+    end
+
+    subgraph AI["3. Inteligência Computacional (PSO)"]
+        OPT["Otimizador PSO (NumPy)\n30 partículas • 100 iterações"]
+        WEIGHTS["pesos_treinados.json"]
+        MODEL["Modelo de Risco\nNormal | Atenção | Risco"]
+    end
+
+    subgraph Backend["4. API, Persistência & Mitigação"]
+        API["FastAPI REST\n/devices • /alerts • /pso"]
+        DB[("SQLite\nSQLAlchemy")]
+        MIT["Mitigação Auditável\nValidação IP/Porta + Log"]
+        WS["WebSocket Manager\n/ws/alerts (< 50ms)"]
+    end
+
+    subgraph Frontend["5. Dashboard (React 19 + Vite + Recharts)"]
+        UI["Casa Virtual • Análise de Risco • Mitigações"]
+    end
+
+    ESP1 --> PYSHARK
+    ESP2 --> PYSHARK
+    SIM --> PYSHARK
+    PYSHARK --> FACTORY --> FEAT --> MODEL
+    OPT -. treino offline .-> WEIGHTS -. carrega pesos .-> MODEL
+    MODEL --> API
+    API <--> DB
+    API --> MIT --> DB
+    MIT --> WS
+    API --> WS --> UI
+    UI <--> API
 ```
 
 ---
 
-## 🧩 3. Explicação Didática de Cada Componente (Como Foi Elaborado)
+## 🧩 3. Como Foi Elaborado
 
 Para manter o projeto organizado e fácil de manter, construímos um **monólito modular** dividido em componentes com responsabilidades únicas:
 
